@@ -403,7 +403,7 @@ vibepollo --help
 ### Shortcuts
 All shortcuts start with `Ctrl+Alt+Shift`, just like Moonlight.
 
-* `Ctrl+Alt+Shift+N`: Hide/Unhide the cursor (This may be useful for Remote Desktop Mode for Moonlight)
+* `Ctrl+Alt+Shift+N`: Hide/Unhide the cursor (This may be useful for Remote Desktop Mode for Moonlight). A client that draws its own pointer asks for the cursor's shape instead and needs no hotkey ([client-drawn cursor](cursor_shape.md))
 * `Ctrl+Alt+Shift+F1/F12`: Switch to different monitor for Streaming
 
 ### Application List
