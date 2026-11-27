@@ -461,6 +461,17 @@ if(SUNSHINE_TEST_ENABLE_COMPONENT)
 endif()
 
 sunshine_add_test_target(
+    NAME test_fast_cursor_shape
+    CATEGORY fast
+    TEST_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/unit/test_cursor_shape.cpp"
+    PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/cursor_shape.cpp"
+    LINK_LIBRARIES GTest::gtest Threads::Threads
+    DEPENDENCIES
+)
+
+sunshine_add_test_target(
     NAME test_fast_update_release
     CATEGORY fast
     TEST_SOURCES unit/test_update_release_standalone.cpp

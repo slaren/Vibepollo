@@ -93,6 +93,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/update.h"
         "${CMAKE_SOURCE_DIR}/src/crypto.cpp"
         "${CMAKE_SOURCE_DIR}/src/crypto.h"
+        "${CMAKE_SOURCE_DIR}/src/cursor_shape.cpp"
+        "${CMAKE_SOURCE_DIR}/src/cursor_shape.h"
         "${CMAKE_SOURCE_DIR}/src/http_pairing_policy.cpp"
         "${CMAKE_SOURCE_DIR}/src/http_pairing_policy.h"
         "${CMAKE_SOURCE_DIR}/src/pairing_recovery.cpp"
