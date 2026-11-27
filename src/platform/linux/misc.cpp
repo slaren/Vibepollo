@@ -1989,4 +1989,15 @@ namespace platf {
 #endif
     return true;
   }
+
+  bool cursor_shape_supported() {
+#if defined(SUNSHINE_BUILD_DRM)
+    // The KMS backend reads the cursor plane on its own, so it can hand the image over and
+    // leave it out of the frame. The compositor-facing backends ask the compositor for a
+    // stream with the cursor embedded and cannot take it out again.
+    return config::video.capture.empty() || config::video.capture == "kms"sv;
+#else
+    return false;
+#endif
+  }
 }  // namespace platf

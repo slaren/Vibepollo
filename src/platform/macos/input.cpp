@@ -1353,6 +1353,14 @@ const KeyCodeMap kKeyCodesMap[] = {
   }
 
   /**
+   * @brief Whether the capture can leave the cursor out of the video for a client-drawn pointer.
+   * @return Always false: the macOS capture backend blends the cursor into the frame itself.
+   */
+  bool cursor_shape_supported() {
+    return false;
+  }
+
+  /**
    * @brief Returns the supported platform capabilities to advertise to the client.
    * @return Capability flags.
    */

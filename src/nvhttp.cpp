@@ -46,6 +46,7 @@
 #include "audio.h"
 #include "config.h"
 #include "confighttp.h"
+#include "cursor_shape.h"
 #include "host_stream_control.h"
 #ifdef _WIN32
   #include "platform/windows/hotkey_manager.h"
@@ -4670,6 +4671,10 @@ namespace nvhttp {
         codec_mode_flags |= pyrowave::protocol::SCM_MASK_PYROWAVE;
       }
       tree.put("root.ServerCodecModeSupport", codec_mode_flags);
+
+      // A client that draws the pointer itself reads this to know the host can send shapes;
+      // the per-stream DESCRIBE answer decides whether this stream can.
+      tree.put("root.CursorShapeVersion", static_cast<int>(cursor_shape::protocol_version));
 
       tree.put("root.PairStatus", pair_status);
     // This is the host's outbound physical link, not measured end-to-end

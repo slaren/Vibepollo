@@ -93,6 +93,21 @@ namespace stream {
     return control_packet_view_t {type, packet_bytes.substr(sizeof(type))};
   }
 
+  std::optional<std::vector<std::uint8_t>> encode_control_packet(std::uint16_t type, std::string_view payload) {
+    if (payload.size() > std::numeric_limits<std::uint16_t>::max()) {
+      return std::nullopt;
+    }
+    const auto length = static_cast<std::uint16_t>(payload.size());
+    std::vector<std::uint8_t> packet;
+    packet.reserve(2 * sizeof(std::uint16_t) + payload.size());
+    packet.push_back(static_cast<std::uint8_t>(type & 0xFF));
+    packet.push_back(static_cast<std::uint8_t>(type >> 8));
+    packet.push_back(static_cast<std::uint8_t>(length & 0xFF));
+    packet.push_back(static_cast<std::uint8_t>(length >> 8));
+    packet.insert(packet.end(), payload.begin(), payload.end());
+    return packet;
+  }
+
   std::vector<std::uint8_t> concat_and_insert(
     std::uint64_t insert_size,
     std::uint64_t slice_size,

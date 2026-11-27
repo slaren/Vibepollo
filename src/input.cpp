@@ -22,6 +22,7 @@ extern "C" {
 
 // local includes
 #include "config.h"
+#include "cursor_shape.h"
 #include "globals.h"
 #include "input.h"
 #include "input_geometry_policy.h"
@@ -126,6 +127,9 @@ namespace input {
     }
 
     void move_relative(mouse_input::point_t delta) override {
+      // The pointer is now somewhere no client asked for; a hotspot sampled from the last
+      // absolute position would be wrong.
+      cursor_shape::forget_pointer();
       platf::move_mouse(_input, delta.x, delta.y);
     }
 
@@ -844,6 +848,21 @@ namespace input {
     }
 
     auto &touch_port = input->touch_port;
+
+    // A client that draws the pointer itself needs the host's cursor shape, and a DRM cursor
+    // plane carries no hotspot: remember where in the captured output the pointer was asked to
+    // go, so the shape session can work the hotspot out from where the compositor put the plane.
+    // The fraction is taken inside the letterbox margins, as client_to_touchport maps it.
+    {
+      const auto span_x = width * (touch_port.width / width) - 2 * touch_port.client_offsetX;
+      const auto span_y = height * (touch_port.height / height) - 2 * touch_port.client_offsetY;
+      if (span_x > 0 && span_y > 0) {
+        cursor_shape::note_pointer(
+          (std::clamp(x, 0.0f, width) * (touch_port.width / width) - touch_port.client_offsetX) / span_x,
+          (std::clamp(y, 0.0f, height) * (touch_port.height / height) - touch_port.client_offsetY) / span_y
+        );
+      }
+    }
 
     int touch_port_dim_x;
     int touch_port_dim_y;

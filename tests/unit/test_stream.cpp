@@ -574,6 +574,37 @@ TEST(ControlPacketParsing, AllowsTypeOnlyPacketWithoutPayloadUnderflow) {
   EXPECT_TRUE(decoded->payload.empty());
 }
 
+TEST(ControlPacketEncoding, PrefixesTypeAndLengthInLittleEndian) {
+  const auto packet = stream::encode_control_packet(0x5541, std::string_view {"\x01\x00", 2});
+
+  ASSERT_TRUE(packet);
+  EXPECT_EQ(*packet, (std::vector<std::uint8_t> {0x41, 0x55, 0x02, 0x00, 0x01, 0x00}));
+}
+
+TEST(ControlPacketEncoding, ExtensionPayloadKeepsItsOwnTypeOnTheWire) {
+  // A cursor shape starts with its own version and kind (1, 3 for an image). Sent without the
+  // control header, the client read those bytes as message type 0x0301 and dropped every shape.
+  const char shape[] = {'\x01', '\x03', '\x00', '\x00', '\x07', '\x00', '\x00', '\x00'};
+  const auto packet = stream::encode_control_packet(0x5541, std::string_view {shape, sizeof(shape)});
+  ASSERT_TRUE(packet);
+
+  const auto decoded = stream::decode_control_packet(
+    std::string_view {reinterpret_cast<const char *>(packet->data()), packet->size()}
+  );
+
+  ASSERT_TRUE(decoded);
+  EXPECT_EQ(decoded->type, 0x5541);
+  ASSERT_EQ(decoded->payload.size(), sizeof(shape) + 2);
+  EXPECT_EQ(decoded->payload.substr(2), std::string_view(shape, sizeof(shape)));
+}
+
+TEST(ControlPacketEncoding, RejectsPayloadsBeyondTheLengthField) {
+  const std::string payload(0x10000, '\0');
+
+  EXPECT_FALSE(stream::encode_control_packet(0x5541, payload));
+  EXPECT_TRUE(stream::encode_control_packet(0x5541, std::string_view {payload}.substr(0, 0xFFFF)));
+}
+
 TEST(SendResultObservation, ReportsSuccessfulSendReturnAfterSendCompletes) {
   std::vector<std::string> events;
 

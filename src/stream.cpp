@@ -43,6 +43,7 @@ extern "C" {
 #include "config.h"
 #include "control_peer_timeout.h"
 #include "crypto.h"
+#include "cursor_shape.h"
 #include "deferred_stream_start_policy.h"
 #include "display_device.h"
 #include "display_helper_integration.h"
@@ -121,6 +122,7 @@ extern "C" {
 #define IDX_SET_ADAPTIVE_TRIGGERS 18
 #define IDX_STEAM_HAPTIC 19
 #define IDX_STEAM_SETTINGS 20
+#define IDX_CURSOR_SHAPE_REQUEST 21
 
 static const short packetTypes[] = {
   0x0305,  // Start A
@@ -144,6 +146,7 @@ static const short packetTypes[] = {
   0x5503,  // Set Adaptive triggers (Sunshine protocol extension)
   STEAM_HAPTIC_PACKET_TYPE,  // 0x5504: Steam Controller haptic report (Vibepollo protocol extension)
   STEAM_SETTINGS_PACKET_TYPE,  // 0x5505: Steam Controller settings write (Vibepollo protocol extension)
+  cursor_shape::request_message_type,  // 0x5540: Cursor shape request (client-drawn cursor extension)
 };
 
 namespace asio = boost::asio;
@@ -665,6 +668,9 @@ namespace stream {
     safe::mail_t mail;
 
     std::shared_ptr<input::input_t> input;
+
+    /// The client-drawn cursor session: shapes out, absolute positions already in.
+    std::shared_ptr<cursor_shape::session_t> cursor_shape {std::make_shared<cursor_shape::session_t>()};
 
 #ifdef __APPLE__
     std::shared_ptr<void> macos_virtual_display;  ///< Keeps this stream's virtual display alive.
@@ -1610,6 +1616,50 @@ namespace stream {
     return 0;
   }
 
+  /**
+   * @brief Send one cursor shape (0x5541) to the client that draws its own pointer.
+   *
+   * The largest shape is a 96 by 96 image, so the buffer is sized for the protocol maximum;
+   * ENet fragments the reliable packet and the client reassembles it before parsing.
+   */
+  int send_cursor_shape(session_t *session, const std::string_view &payload) {
+    if (!session->control.peer) {
+      return -1;
+    }
+
+    if (payload.size() > cursor_shape::max_payload_bytes) {
+      return -1;
+    }
+
+    // Like every control message, the plaintext starts with the type and length: without them
+    // the client reads the shape's version and kind as the message type and drops it.
+    const auto plaintext = encode_control_packet(cursor_shape::shape_message_type, payload);
+    if (!plaintext) {
+      return -1;
+    }
+
+    constexpr auto max_plaintext = sizeof(control_header_v2) + cursor_shape::max_payload_bytes;
+    constexpr auto max_encrypted = sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(max_plaintext) +
+                                   crypto::cipher::tag_size;
+    std::array<std::uint8_t, max_encrypted> encrypted_payload {};
+
+    const auto encoded = encode_control(
+      session,
+      std::string_view {reinterpret_cast<const char *>(plaintext->data()), plaintext->size()},
+      encrypted_payload
+    );
+    if (encoded.empty()) {
+      return -1;
+    }
+
+    if (session->broadcast_ref->control_server.send(encoded, session->control.peer)) {
+      TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session->control.peer->address.address));
+      BOOST_LOG(warning) << "Couldn't send cursor shape to ["sv << addr << ':' << port << ']';
+      return -1;
+    }
+    return 0;
+  }
+
   int send_hdr_mode(session_t *session, video::hdr_info_t hdr_info) {
     if (!session->control.peer) {
       BOOST_LOG(warning) << "Couldn't send HDR mode, still waiting for PING from Moonlight"sv;
@@ -1943,6 +1993,23 @@ namespace stream {
       }
     });
 
+    server->map(packetTypes[IDX_CURSOR_SHAPE_REQUEST], [](session_t *session, const std::string_view &payload) {
+      const auto request = session->cursor_shape->apply_request(payload);
+      if (!request) {
+        BOOST_LOG(warning) << "Ignoring a malformed cursor shape request ("sv << payload.size() << " bytes)"sv;
+        return;
+      }
+
+      if (request->enabled) {
+        // The capture backend picks the session up from the registry and stops drawing the
+        // cursor into the video from its next frame.
+        cursor_shape::attach(session->cursor_shape);
+        BOOST_LOG(info) << "Client draws its own pointer; host cursor shapes on, max edge "sv << request->max_edge;
+      } else {
+        cursor_shape::detach(session->cursor_shape.get());
+      }
+    });
+
     server->map(packetTypes[IDX_SET_CLIPBOARD], [](session_t *session, const std::string_view &payload) {
       BOOST_LOG(info) << "type [IDX_SET_CLIPBOARD]: "sv << payload << " size: " << payload.size();
 
@@ -2101,6 +2168,7 @@ namespace stream {
       const bool game_runtime_active = proc::proc.current_app_id() > 0;
       bool has_processless_live_session = false;
       bool haptics_client = false;
+      bool shapes_client = false;
       bool has_game_session_pending_or_draining = false;
 
       {
@@ -2120,6 +2188,16 @@ namespace stream {
           }
 
           auto session = *pos;
+
+          if (session->cursor_shape->enabled()) {
+            // Shapes go out on the same wait as the haptics: a pointer that lags a few frames
+            // is exactly what this extension exists to avoid.
+            shapes_client = true;
+            session->cursor_shape->drain([session](const std::string_view &payload) {
+              send_cursor_shape(session, payload);
+            });
+          }
+
           // The gamepad feedback queues below are drained only by this loop, so a
           // session with a controller attached needs the short wait too: a Steam
           // haptic click or a rumble stop must not sit for up to 150 ms.
@@ -2149,6 +2227,8 @@ namespace stream {
           }
 
           if (session->state.load(std::memory_order_acquire) == session::state_e::STOPPING) {
+            cursor_shape::detach(session->cursor_shape.get());
+            session->cursor_shape->reset();
             pos = server->_sessions->erase(pos);
 
             if (session->control.peer) {
@@ -2255,7 +2335,7 @@ namespace stream {
 
       // Haptic samples and gamepad feedback must keep flowing even when the player
       // is not moving.
-      server->iterate(haptics_client ? 5ms : 150ms);
+      server->iterate(haptics_client || shapes_client ? 5ms : 150ms);
     }
 
     // Let all remaining connections know the server is shutting down

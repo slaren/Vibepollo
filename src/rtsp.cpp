@@ -35,6 +35,7 @@ extern "C" {
 // local includes
 #include "app_audio_termination.h"
 #include "config.h"
+#include "cursor_shape.h"
 #include "host_stream_control.h"
 #include "globals.h"
 #include "input.h"
@@ -2165,6 +2166,16 @@ namespace rtsp_stream {
 
     // Tell the client about our supported features
     ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
+
+    // The client draws its own pointer and asks the host for the shape over the control stream.
+    // Only a stream this host can keep the cursor out of may offer it; the client stops drawing
+    // a pointer of its own as soon as it asks.
+    if (platf::cursor_shape_supported()) {
+      ss << "a=x-rl-control:0x" << std::hex << cursor_shape::request_message_type << std::dec << std::endl;
+    } else {
+      BOOST_LOG(debug) << "Not offering cursor shapes: capture method ["sv << config::video.capture
+                       << "] keeps the cursor in the video"sv;
+    }
 
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;

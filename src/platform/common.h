@@ -1231,6 +1231,16 @@ namespace platf {
    */
   platform_caps::caps_t get_capabilities();
 
+  /**
+   * @brief Whether this platform's selected capture method can leave the cursor out of the
+   *        video and send its shape to a client that draws the pointer itself.
+   *
+   * A host advertises the cursor-shape extension per stream only when this is true, because a
+   * client that turns it on stops drawing a pointer of its own. The capture backend confirms
+   * it as well when it is handed the session's sink.
+   */
+  bool cursor_shape_supported();
+
   inline constexpr std::string_view SERVICE_NAME = "Apollo";
   inline constexpr std::string_view SERVICE_TYPE = "_nvstream._tcp";
 

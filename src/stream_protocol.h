@@ -83,6 +83,12 @@ namespace stream {
   };
 
   std::optional<control_packet_view_t> decode_control_packet(std::string_view packet_bytes);
+
+  /**
+   * @brief Build a control message's plaintext: the little-endian type and payload length, then the payload.
+   * @return The framed message, or nothing when the payload does not fit the 16-bit length.
+   */
+  std::optional<std::vector<std::uint8_t>> encode_control_packet(std::uint16_t type, std::string_view payload);
   std::vector<std::uint8_t> concat_and_insert(
     std::uint64_t insert_size,
     std::uint64_t slice_size,
