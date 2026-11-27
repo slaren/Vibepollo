@@ -34,6 +34,7 @@
 #include "scoped_capability.h"
 #include "session_backend.h"
 #include "src/config.h"
+#include "src/cursor_shape.h"
 #include "src/drm_timing_trace.h"
 #include "src/logging.h"
 #include "kmsgrab.h"
@@ -809,6 +810,7 @@ namespace platf {
       }
 
       int init(const std::string &display_name, const ::video::config_t &config) {
+        video_width = config.width;
         if (config.framerateX100 > 0) {
           const auto frame_rate = ::video::framerateX100_to_rational(config.framerateX100);
           delay = pacing::interval_from_frame_rate(frame_rate.num, frame_rate.den);
@@ -1431,6 +1433,7 @@ namespace platf {
           }
 
           update_cursor();
+          publish_cursor();
           return capture_e::ok;
         }
 
@@ -1475,6 +1478,7 @@ namespace platf {
         }
 
         update_cursor();
+        publish_cursor();
 
         return capture_e::ok;
       }
@@ -2181,6 +2185,100 @@ namespace platf {
       int cursor_plane_id;
       cursor_t captured_cursor {};
 
+      /**
+       * @brief Adopt the session whose client draws the pointer itself, if one asked for shapes.
+       *
+       * Such a client draws its own pointer from absolute positions, so the frames must stop
+       * carrying this one; the image goes over the control stream instead. That needs a cursor
+       * plane: without one the compositor draws the cursor into the frame, and the session tells
+       * the client to keep showing that.
+       */
+      bool adopt_cursor_sink() {
+        auto sink = cursor_shape::active();
+        if (!sink) {
+          if (cursor_sink) {
+            cursor_sink.reset();
+            published_cursor_valid = false;
+          }
+          return false;
+        }
+
+        if (sink != cursor_sink) {
+          cursor_sink = std::move(sink);
+          cursor_sink->configure(
+            static_cast<std::uint32_t>(width),
+            static_cast<std::uint32_t>(height),
+            static_cast<std::uint32_t>(video_width)
+          );
+          published_cursor_valid = false;
+        }
+        cursor_sink->set_display_support(cursor_plane_id >= 0);
+        return true;
+      }
+
+      bool cursor_hidden() const {
+        return cursor_sink && cursor_sink->host_cursor_hidden();
+      }
+
+      /**
+       * @brief Hand the cursor plane's state to the shape session when it changed.
+       *
+       * Moves are reported without pixels; the bitmap is shared only when the plane's image
+       * changed or the client asked for a resync.
+       */
+      void publish_cursor() {
+        if (!adopt_cursor_sink()) {
+          return;
+        }
+
+        const auto resync = cursor_sink->resync_requested();
+        const bool image_changed = !published_cursor_valid || captured_cursor.serial != published_cursor_serial;
+        const bool moved = !published_cursor_valid ||
+                           captured_cursor.visible != published_cursor_visible ||
+                           captured_cursor.x != published_cursor_x ||
+                           captured_cursor.y != published_cursor_y ||
+                           captured_cursor.dst_w != published_cursor_dst_w ||
+                           captured_cursor.dst_h != published_cursor_dst_h;
+        if (!resync && !image_changed && !moved) {
+          return;
+        }
+
+        cursor_shape::snapshot_t snapshot;
+        snapshot.visible = captured_cursor.visible;
+        snapshot.x = captured_cursor.x;
+        snapshot.y = captured_cursor.y;
+        snapshot.serial = captured_cursor.serial;
+        snapshot.image_width = captured_cursor.src_w;
+        snapshot.image_height = captured_cursor.src_h;
+        snapshot.drawn_width = captured_cursor.dst_w;
+        snapshot.drawn_height = captured_cursor.dst_h;
+        // Cursor planes scan out premultiplied ARGB8888.
+        snapshot.premultiplied = true;
+        const auto bitmap_bytes = std::size_t {captured_cursor.src_w} * captured_cursor.src_h * 4;
+        if ((resync || image_changed) && captured_cursor.pixels.size() == bitmap_bytes) {
+          snapshot.argb = std::make_shared<const std::vector<std::uint8_t>>(captured_cursor.pixels);
+        }
+        cursor_sink->offer(snapshot);
+
+        published_cursor_valid = true;
+        published_cursor_serial = captured_cursor.serial;
+        published_cursor_visible = captured_cursor.visible;
+        published_cursor_x = captured_cursor.x;
+        published_cursor_y = captured_cursor.y;
+        published_cursor_dst_w = captured_cursor.dst_w;
+        published_cursor_dst_h = captured_cursor.dst_h;
+      }
+
+      std::shared_ptr<cursor_shape::sink_t> cursor_sink;
+      bool published_cursor_valid {};
+      std::uint64_t published_cursor_serial {};
+      bool published_cursor_visible {};
+      std::int32_t published_cursor_x {};
+      std::int32_t published_cursor_y {};
+      std::uint32_t published_cursor_dst_w {};
+      std::uint32_t published_cursor_dst_h {};
+      int video_width {};
+
       card_t card;
     };
 
@@ -2326,7 +2424,7 @@ namespace platf {
         img_out->frame_timestamp = frame_timestamp;
         img_out->host_processing_timestamp = host_processing_timestamp;
 
-        if (cursor && captured_cursor.visible) {
+        if (cursor && captured_cursor.visible && !cursor_hidden()) {
           blend_cursor(*img_out);
         }
 
@@ -2436,7 +2534,7 @@ namespace platf {
         img->host_processing_timestamp = host_processing_timestamp;
         img->sequence = ++sequence;
 
-        if (cursor && captured_cursor.visible) {
+        if (cursor && captured_cursor.visible && !cursor_hidden()) {
           // Copy new cursor pixel data if it's been updated
           if (img->serial != captured_cursor.serial) {
             img->buffer = captured_cursor.pixels;
